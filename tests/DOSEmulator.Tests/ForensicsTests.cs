@@ -14,6 +14,15 @@ internal static class ForensicsTests
     /// <summary>Exercises DOS and both Win9x layouts without original operating system files.</summary>
     public static void AddTo(Action<string, Action> test)
     {
+        test("Forensics distinguishes the default completed test sector from a guest still booting", () =>
+        {
+            using var session = new MachineSession(MachineLaunch.Open(_ => null));
+            if (session.InspectGuest().System == "Built-in boot test") throw new Exception("Test reported complete before boot.");
+            session.Machine.RunSteps(100000);
+            if (session.InspectGuest() is not { System: "Built-in boot test", Processes.Length: 0, Handles.Length: 0 } ||
+                !session.Machine.Video.ReadText().Contains("SAVED MACHINES -> LOAD PC"))
+                throw new Exception("Missing guidance after the default boot test.");
+        });
         test("Forensics DOS linked SFT and external JFT exclude closed handles and unallocated PSP remnants", () =>
         {
             using var session = new MachineSession(PcMachine.CreateDemo());

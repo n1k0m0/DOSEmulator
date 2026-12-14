@@ -63,8 +63,8 @@ public static class DevelopmentFirmware
         EmitPrint(a);
         a.Label("title"); a.String("486 BOOT PATH VERIFIED");
         a.Label("path"); a.String("RESET ROM -> x86 firmware -> ATA PIO -> guest boot sector");
-        a.Label("limit"); a.String("Own test sector. FreeDOS real-mode boot is tested separately.");
-        a.Label("next"); a.String("Next: interrupts, timers, keyboard, BIOS services and DOS boot.");
+        a.Label("limit"); a.String("Built-in boot test complete. No operating system loaded.");
+        a.Label("next"); a.String("Press CTRL+ALT+F10 -> SAVED MACHINES -> LOAD PC to start a VM.");
         a.Label("controls"); a.String("CTRL+ALT+F10 MENU   CTRL+ALT+F11 FULLSCREEN");
         byte[] code = a.Finish();
         if (code.Length > 510) throw new InvalidOperationException($"Demo boot sector is too large: {code.Length} bytes.");

@@ -45,7 +45,11 @@ public sealed class MachineSession : IDisposable
             return new("Guest reset", "Waiting for the guest to initialize", [], []);
         uint? directory = _execution is not null ? _execution.PageDirectory :
             Machine.Cpu.PagingEnabled ? Machine.Cpu.Cr3 & 0xfffff000 : null;
-        return GuestInspection.Read(Machine.Memory.PhysicalRam[..(int)Machine.Memory.DecodedRamBytes], directory);
+        var ram = Machine.Memory.PhysicalRam[..(int)Machine.Memory.DecodedRamBytes];
+        if (directory is null && Machine.DiskAt(0) is MemoryDisk && Machine.Board.PostCode == 0x30 &&
+            ram[0x500] == 0xef && ram[0x501] == 0xbe)
+            return new("Built-in boot test", "Test complete. No operating system loaded. Open a saved PC with bootable media.", [], []);
+        return GuestInspection.Read(ram, directory);
     }
     /// <summary>Runs a native slice and its joined presentation; software pacing remains with its established frontend.</summary>
     public void RunRealtime(TimeSpan duration, Action observe, CancellationToken cancellation = default) =>

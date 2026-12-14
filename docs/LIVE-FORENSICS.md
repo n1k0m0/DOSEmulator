@@ -1,5 +1,7 @@
 # Live forensics
 
+Start a bootable PC first. Opening the executable without arguments runs the built-in boot test, which halts after it succeeds. Press **Ctrl+Alt+F10 → Saved Machines → Load PC** and select a bootable `.dospc.json` file. You can also launch a saved machine directly, for example with `.\DOSEmulator.exe --machine "D:\VMs\Win98\machine.dospc.json" --engine whpx` for a compatible Pentium PC. Use `--engine software` for a 486 PC.
+
 Press **Ctrl+Alt+F10** and select **Live Forensics**. The emulator resumes and opens a separate Windows Forms window. Double-click a program under **Processes** to see its handles. Select **Files only** to hide devices and other objects. Clear the search field to see all owners again.
 
 Monitoring defaults to off. Select the same menu entry or close the inspector to turn it off. If the inspector is open when you exit DOSE, it opens again on the next normal launch. Only this preference is saved in the host settings.
