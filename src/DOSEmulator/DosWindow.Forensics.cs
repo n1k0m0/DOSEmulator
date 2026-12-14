@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Nils Kopal
-using DOSEmulator.Hardware;
 using DOSEmulator.Runtime;
 
 namespace DOSEmulator;
@@ -27,10 +26,6 @@ public sealed partial class DosWindow
     }
 }
 
-/// <summary>One immutable presentation sample shared with the independent Windows message loop.</summary>
-internal sealed record ForensicSample(GuestInspection Guest, string Engine, bool Running, int RamMiB,
-    ulong GuestTime, long Reads, long Writes, AtaAccess[] Recent);
-
 /// <summary>Owns the optional inspector thread and samples only on the emulation owner between execution windows.</summary>
 internal sealed class ForensicsMonitor : IDisposable
 {
@@ -38,10 +33,9 @@ internal sealed class ForensicsMonitor : IDisposable
     private volatile bool _closed;
     private volatile bool _stop;
     private volatile ForensicSample? _latest;
-    private PcMachine? _machine;
-    private long _reset;
-    private long _next;
-    private AtaActivityLog _disk = new();
+    private readonly LiveInspector _inspector = new();
+    private volatile int _page;
+    private long _retry;
 
     /// <summary>Allows the main menu to follow a close from the inspector's title bar.</summary>
     internal bool Closed => _closed;
@@ -66,7 +60,11 @@ internal sealed class ForensicsMonitor : IDisposable
             timer.Tick += (_, _) =>
             {
                 if (_stop) form.Close();
-                else if (_latest is { } sample) form.Present(sample);
+                else if (_latest is { } sample)
+                {
+                    form.Present(sample);
+                    _page = form.RequestedPage;
+                }
             };
             timer.Start();
             if (!_stop) Application.Run(form);
@@ -75,42 +73,27 @@ internal sealed class ForensicsMonitor : IDisposable
         finally { _closed = true; }
     }
 
-    /// <summary>Starts fresh histories on reset or PC replacement and bounds RAM sampling to two reads per second.</summary>
+    /// <summary>Publishes only detached samples and isolates diagnostic failures from the guest execution worker.</summary>
     internal void Observe(MachineSession session)
     {
-        if (_closed) return;
-        var machine = session.Machine;
         long now = Environment.TickCount64;
-        if (_machine != machine || machine.HardwareResetCount != _reset)
+        if (_closed || now < _retry) return;
+        try
         {
-            Detach();
-            _machine = machine;
-            _reset = machine.HardwareResetCount;
-            _disk = new();
-            machine.Ata.ObserveActivity(_disk);
-            machine.SecondaryAta.ObserveActivity(_disk);
-            _next = 0;
+            if (_inspector.Observe(session, _page, now) is { } sample) _latest = sample;
         }
-        if (now < _next && _latest?.Running == machine.Running) return;
-        _next = now + 500;
-        GuestInspection guest;
-        try { guest = session.InspectGuest(); }
         catch (Exception error)
         {
-            // Diagnostics must never turn an unreadable sample into a CPU fault.
-            guest = new("Inspection unavailable", error.Message, [], []);
+            Detach();
+            _retry = now + 3000;
+            _latest = new(new("Inspection unavailable", error.Message, [], []), session.CpuEngine,
+                session.Machine.Running, session.Machine.Profile.RamMiB, session.Machine.Scheduler.Now,
+                0, 0, [], new(0, [], [], 0), [], [], "Unavailable", -1);
         }
-        _latest = new(guest, session.CpuEngine, machine.Running, machine.Profile.RamMiB,
-            machine.Scheduler.Now, _disk.Reads, _disk.Writes, _disk.Recent());
     }
 
     /// <summary>Removes both drive observers while the owner is stopped or excluded by the main window lock.</summary>
-    internal void Detach()
-    {
-        _machine?.Ata.ObserveActivity(null);
-        _machine?.SecondaryAta.ObserveActivity(null);
-        _machine = null;
-    }
+    internal void Detach() => _inspector.Dispose();
 
     /// <summary>Stops the form on its own thread, releasing the last sample and all host controls.</summary>
     public void Dispose()

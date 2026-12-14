@@ -10,6 +10,7 @@ public sealed class AtaActivityLog
 {
     private readonly AtaAccess[] _history = new AtaAccess[128];
     private int _next, _count;
+    private long _delivered;
     /// <summary>Total sectors read since monitoring started.</summary>
     public long Reads { get; private set; }
     /// <summary>Total sectors committed since monitoring started.</summary>
@@ -39,5 +40,23 @@ public sealed class AtaActivityLog
         for (int i = 0; i < result.Length; i++)
             result[i] = _history[(_next + _history.Length - 1 - i) % _history.Length];
         return result;
+    }
+
+    /// <summary>Returns newly completed sectors oldest first, splitting a coalesced burst at the last consumer boundary.</summary>
+    public int Drain(Span<AtaAccess> output, out long dropped)
+    {
+        long remaining = Reads + Writes - _delivered;
+        int n = 0;
+        while (remaining > 0 && n < _count && n < output.Length)
+        {
+            var range = _history[(_next + _history.Length - 1 - n) % _history.Length];
+            int sectors = (int)Math.Min(remaining, range.Sectors);
+            output[n++] = range with { Lba = range.Lba + range.Sectors - sectors, Sectors = sectors };
+            remaining -= sectors;
+        }
+        output[..n].Reverse();
+        _delivered = Reads + Writes;
+        dropped = remaining;
+        return n;
     }
 }

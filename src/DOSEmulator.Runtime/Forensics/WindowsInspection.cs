@@ -3,7 +3,7 @@
 namespace DOSEmulator.Runtime;
 
 /// <summary>Reads the shared Win9x task arena, validating each task against its live thread and process.</summary>
-internal static class WindowsInspection
+internal static partial class WindowsInspection
 {
     /// <summary>Identifies the mapped VMM device descriptor and its version before applying a Windows layout.</summary>
     public static GuestInspection? Read(GuestPages pages)
@@ -24,7 +24,9 @@ internal static class WindowsInspection
             bool incomplete = ReadTasks(pages, win98, processes, handles);
             string evidence = $"VMM @ {address + offset - 12:X8} · Resident tasks and KERNEL32 handle slots";
             if (incomplete) evidence += " · Partial tables";
-            return new(system, evidence, processes.ToArray(), handles.ToArray());
+            var modules = ReadModules(pages, processes, out bool complete);
+            return new(system, evidence, processes.ToArray(), handles.ToArray())
+                { Modules = modules, ModulesComplete = complete };
         }
         return null;
     }

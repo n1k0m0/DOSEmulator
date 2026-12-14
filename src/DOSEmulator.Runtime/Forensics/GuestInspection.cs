@@ -11,9 +11,16 @@ public sealed record GuestProcess(string Name, uint Address, uint Parent, int Th
 /// <summary>One occupied DOS job file slot or Windows handle table entry. A missing target means the name is unresolved.</summary>
 public sealed record GuestHandle(uint Owner, int Slot, string Kind, string Target, uint Object, string Access);
 
+/// <summary>One image referenced by the owner's Win9x module list, with its guest virtual base.</summary>
+public sealed record GuestModule(uint Owner, uint Base, string Path);
+
 /// <summary>Detached metadata from a single stopped owner boundary. No guest memory or device references escape.</summary>
 public sealed record GuestInspection(string System, string Evidence, GuestProcess[] Processes, GuestHandle[] Handles)
 {
+    /// <summary>Validated module references only. DOS programs do not use the Win32 loader.</summary>
+    public GuestModule[] Modules { get; init; } = [];
+    /// <summary>Whether all visible Windows module chains could be resolved.</summary>
+    public bool ModulesComplete { get; init; } = true;
     internal const int ProcessLimit = 256;
     internal const int HandleLimit = 4096;
     private static readonly Encoding Oem = CodePagesEncodingProvider.Instance.GetEncoding(850)!;

@@ -5,7 +5,7 @@ using DOSEmulator.Runtime;
 namespace DOSEmulator;
 
 /// <summary>Read-only host viewer. Its controls receive detached metadata and never access the live machine.</summary>
-internal sealed class ForensicsForm : Form
+internal sealed partial class ForensicsForm : Form
 {
     private static readonly Color Ink = Color.FromArgb(22, 36, 57);
     private static readonly Color Paper = Color.FromArgb(241, 245, 249);
@@ -13,17 +13,17 @@ internal sealed class ForensicsForm : Form
     private readonly Label _state = new() { AutoSize = true, ForeColor = Color.Aquamarine };
     private readonly Label _evidence = new() { ForeColor = Color.LightSteelBlue, AutoSize = true };
     private readonly Label _activity = new() { Dock = DockStyle.Bottom, Height = 38, TextAlign = ContentAlignment.MiddleLeft, Padding = new(15, 0, 0, 0) };
-    private readonly TabControl _tabs = new() { Dock = DockStyle.Fill, Padding = new(18, 7) };
+    private readonly TabControl _tabs = new() { Dock = DockStyle.Fill, Padding = new(10, 7) };
     private readonly TextBox _search = new() { PlaceholderText = "Filter by program, file or address", Width = 295 };
     private readonly CheckBox _files = new() { Text = "Files only", AutoSize = true, Margin = new(12, 6, 4, 0) };
     private readonly DataGridView _processes = Grid("Program", "PSP / PDB", "Parent", "Threads", "Main block", "Handles");
     private readonly DataGridView _handles = Grid("Program", "Slot", "Type", "Name / SFN", "SFT / Object", "Access / flags");
-    private readonly DataGridView _disk = Grid("Guest time", "Drive", "Direction", "Mode", "First LBA", "Sectors", "Bytes");
+    private readonly DataGridView _disk = Grid("Time", "IDE", "I/O", "Mode", "First LBA", "Sectors", "Bytes", "FAT path at first LBA");
     private ForensicSample? _sample;
     private readonly Font _heading = new("Segoe UI", 16, FontStyle.Bold);
     private readonly Font _body = new("Segoe UI", 10);
 
-    /// <summary>Creates a resizable native window with three independently scrollable metadata views.</summary>
+    /// <summary>Creates a resizable native window with independently scrollable inspection views.</summary>
     internal ForensicsForm()
     {
         Text = "DOSE · Live forensics";
@@ -31,8 +31,8 @@ internal sealed class ForensicsForm : Form
         Font = _body;
         ForeColor = Ink;
         BackColor = Paper;
-        ClientSize = new(920, 580);
-        MinimumSize = new(760, 420);
+        ClientSize = new(940, 640);
+        MinimumSize = new(900, 520);
         StartPosition = FormStartPosition.CenterScreen;
         _system.Font = _heading;
         var banner = new TableLayoutPanel
@@ -61,6 +61,11 @@ internal sealed class ForensicsForm : Form
         filter.Controls.AddRange([_search, _files]);
         objects.Controls.Add(filter);
         AddTab("Disk activity", _disk);
+        _disk.Columns[1].FillWeight = 55;
+        _disk.Columns[2].FillWeight = 65;
+        _disk.Columns[3].FillWeight = 75;
+        _disk.Columns[7].FillWeight = 315;
+        BuildAnalysisTabs();
         _handles.Columns[3].FillWeight = 190;
         _handles.Columns[1].FillWeight = 55;
         _processes.Columns[0].FillWeight = 150;
@@ -76,7 +81,7 @@ internal sealed class ForensicsForm : Form
     }
 
     /// <summary>Creates a tab whose table fills all available space below its optional toolbar.</summary>
-    private TabPage AddTab(string title, DataGridView grid)
+    private TabPage AddTab(string title, Control grid)
     {
         var tab = new TabPage(title) { BackColor = Color.White, Padding = new(10) };
         tab.Controls.Add(grid);
@@ -121,6 +126,7 @@ internal sealed class ForensicsForm : Form
         if (ReferenceEquals(_sample, sample)) return;
         var previous = _sample;
         _sample = sample;
+        PresentAnalysis(sample, previous);
         var guest = sample.Guest;
         _system.Text = guest.System;
         _evidence.Text = guest.Evidence;
@@ -150,10 +156,11 @@ internal sealed class ForensicsForm : Form
             ShowHandles();
         }
         if (previous is null || !previous.Recent.SequenceEqual(sample.Recent))
-            UpdateRows(_disk, sample.Recent.Select(a => new object[]
+            UpdateRows(_disk, sample.Recent.Select(row =>
             {
-                $"{a.Time / 1e9:N3} s", $"IDE {a.Slot}", a.Write ? "Write" : "Read", a.Dma ? "DMA" : "PIO",
-                a.Lba, a.Sectors, $"{a.Sectors * 512L:N0}"
+                var a = row.Transfer;
+                return new object[] { $"{a.Time / 1e9:N3}", a.Slot, a.Write ? "Write" : "Read", a.Dma ? "DMA" : "PIO",
+                    a.Lba, a.Sectors, $"{a.Sectors * 512L:N0}", row.FirstPath };
             }));
     }
 

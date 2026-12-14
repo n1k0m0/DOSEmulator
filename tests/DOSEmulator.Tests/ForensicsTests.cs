@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Nils Kopal
 using System.Buffers.Binary;
+using DOSEmulator.Hardware;
 using DOSEmulator.Runtime;
 
 /// <summary>Small owned fixtures for live memory interpretation and stale-structure rejection.</summary>
@@ -14,6 +15,8 @@ internal static class ForensicsTests
     /// <summary>Exercises DOS and both Win9x layouts without original operating system files.</summary>
     public static void AddTo(Action<string, Action> test)
     {
+        test("Forensics RAM heatmap uses a baseline, honors holes and resets its history", CheckRam);
+        test("Forensics FAT12 follows fragmented files and observes committed create, move and delete writes", CheckFiles);
         test("Forensics distinguishes the default completed test sector from a guest still booting", () =>
         {
             using var session = new MachineSession(MachineLaunch.Open(_ => null));
@@ -65,6 +68,18 @@ internal static class ForensicsTests
             Put16(ram, 0x86, 0);
             "MS-DOS Version 6"u8.CopyTo(ram.AsSpan(0x1400));
             if (session.InspectGuest().System != "MS-DOS 6.22") throw new Exception("Missing MS-DOS kernel banner.");
+            using var observer = new LiveInspector();
+            var baseline = observer.Observe(session, 0, 0)!;
+            if (baseline.Events.Any(e => e.Category is "Handle" or "Process")) throw new Exception("Invented startup events.");
+            ram[0x4017] = 255;
+            var diff = observer.Observe(session, 0, 500)!;
+            if (!diff.Events.Any(e => e.Category == "Handle" && e.Action == "No longer seen" && e.Detail.Contains("REPORT.TXT")))
+                throw new Exception("File slot removal was missed.");
+            ram[0x4017] = 5;
+            "NEXT    "u8.CopyTo(ram.AsSpan(block + 8));
+            diff = observer.Observe(session, 0, 1000)!;
+            if (diff.Events.Count(e => e.Category == "Process") != 2 || diff.Events.Count(e => e.Category == "Handle") != 2)
+                throw new Exception("Reused PSP or reopened file slot was missed.");
             Put16(ram, 0x2200, 0x2000);
             ram[0x4017] = 255;
             if (session.InspectGuest().Handles.Length != 0) throw new Exception("Closed handle remained visible.");
@@ -73,6 +88,100 @@ internal static class ForensicsTests
         });
         foreach (bool win98 in new[] { false, true })
             test($"Forensics Win{(win98 ? 98 : 95)} resolves resident tasks across pages and rejects dead threads", () => CheckWindows(win98));
+    }
+
+    /// <summary>Exercises the page request path without issuing a CPU memory access or a guest command.</summary>
+    private static void CheckRam()
+    {
+        using var session = new MachineSession(PcMachine.CreateDemo());
+        using var observer = new LiveInspector();
+        var pc = session.Machine;
+        var first = observer.Observe(session, 0x2000, 0)!;
+        observer.Observe(session, 0x2000, 20);
+        pc.Memory.Ram[0x2020] = 123;
+        var changed = observer.Observe(session, 0x2000, 500)!;
+        if (changed.Memory.Heat[2] != RamView.Changed || changed.Memory.Bytes[32] != 123 ||
+            first.Memory.Bytes[32] == 123 || first.Memory.Heat[2] != 0 ||
+            changed.Memory.Heat[1] != 0 || pc.Scheduler.Now != 0) throw new Exception("Invalid or intrusive RAM sweep.");
+        var hole = observer.Observe(session, 0xa0000, 520)!;
+        if (hole.Memory.Bytes.Length != 0 || hole.Memory.Heat[160] != RamView.Unavailable)
+            throw new Exception("Video aperture reported as RAM.");
+        pc.HardwareReset();
+        var reset = observer.Observe(session, 0, 540)!;
+        if (reset.Epoch == first.Epoch || reset.Memory.Heat[2] != 0 || reset.Recent.Length != 0)
+            throw new Exception("History escaped reset.");
+    }
+
+    /// <summary>Uses the real PIO commit boundary and a private copy-on-write disk with a tiny unpartitioned FAT12 volume.</summary>
+    private static void CheckFiles()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"dose-fat-{Guid.NewGuid():N}.img");
+        byte[] image = new byte[128 * 512];
+        Put16(image, 11, 512);
+        image[13] = image[14] = image[16] = image[22] = 1;
+        Put16(image, 17, 16);
+        Put16(image, 19, 128);
+        Put16(image, 510, 0xaa55);
+        image[515] = 4;
+        Put16(image, 518, 0xfff);
+        File.WriteAllBytes(path, image);
+        try
+        {
+            using var session = new MachineSession(new PcMachine(new(), new CopyOnWriteDisk(path, path + ".cow")));
+            using var probe = new LiveInspector();
+            var pc = session.Machine;
+            long now = 0;
+            // Progress the index regardless of wall-clock speed or first-call JIT cost.
+            ForensicSample Sample()
+            {
+                ForensicSample? result = null;
+                for (int i = 0; i < 10; i++) result = probe.Observe(session, 0, now += 500);
+                return result!;
+            }
+            // Write or read one sector through the real primary master.
+            void Transfer(int sector, byte[]? bytes)
+            {
+                var ata = pc.Ata;
+                ata.Write(0x1f6, 0xe0, 1);
+                ata.Write(0x1f2, 1, 1);
+                ata.Write(0x1f3, (uint)sector, 1);
+                ata.Write(0x1f7, bytes is null ? 0x20u : 0x30u, 1);
+                pc.Scheduler.AdvanceTo(pc.Scheduler.Now + 5000);
+                for (int i = 0; i < 512; i += 2)
+                    if (bytes is null) ata.Read(0x1f0, 2);
+                    else ata.Write(0x1f0, BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(i)), 2);
+                pc.Scheduler.AdvanceTo(pc.Scheduler.Now + 5000);
+            }
+            if (Sample().Files.Length != 0 || pc.Ata.ReadSectorCount != 0) throw new Exception("Unexpected guest read.");
+            var root = new byte[512];
+            "REPORT  TXT"u8.CopyTo(root.AsSpan(32));
+            root[0] = 0x41;
+            root[11] = 0x0f;
+            for (int i = 32; i < 43; i++) root[13] = (byte)(((root[13] >> 1) | (root[13] << 7)) + root[i]);
+            for (int i = 0; i < 13; i++) Put16(root, (i < 5 ? 1 : i < 11 ? 4 : 6) + 2 * i, "My Report.txt"[i]);
+            Put16(root, 58, 2);
+            Put32(root, 60, 1024);
+            Transfer(2, root);
+            var added = Sample();
+            if (added.Files.Single().Path != @"\My Report.txt" || !added.Events.Any(e => e.Action == "Entry added"))
+                throw new Exception("Missing VFAT create.");
+            Transfer(5, null);
+            if (Sample().Recent[0].FirstPath != @"\My Report.txt") throw new Exception("Fragmented cluster not resolved.");
+            root[0] = 0xe5;
+            "CHANGED TXT"u8.CopyTo(root.AsSpan(32));
+            Transfer(2, root);
+            if (!Sample().Events.Any(e => e.Action == "Possible move")) throw new Exception("Missing FAT move.");
+            Put32(root, 60, 900);
+            Transfer(2, root);
+            if (!Sample().Events.Any(e => e.Action == "Entry changed")) throw new Exception("Missing FAT update.");
+            root[32] = 0xe5;
+            Transfer(2, root);
+            var removed = Sample();
+            if (removed.Files.Length != 0 || !removed.Events.Any(e => e.Action == "Entry removed") ||
+                removed.Reads != 1 || removed.Writes != 4 || !File.ReadAllBytes(path).AsSpan().SequenceEqual(image))
+                throw new Exception("Unexpected media writes, counters or stale file.");
+        }
+        finally { File.Delete(path + ".cow"); File.Delete(path); }
     }
 
     /// <summary>Builds shared virtual mappings and separate physical frames with a task straddling a page boundary.</summary>
@@ -106,12 +215,34 @@ internal static class ForensicsTests
         Put32(ram, 0x5520, file);
         Put32(ram, 0x5600, win98 ? 0x10008u : 7u);
         Put16(ram, win98 ? 0x5608 : 0x5610, 0x212);
+        Put32(ram, 0x5334, 0x80002000);
+        Put32(ram, 0x534c, 0x80002800);
+        Put32(ram, 0x5810, 1);
+        Put32(ram, 0x5818, process);
+        Put32(ram, 0x5900, 0x80002a00);
+        Put32(ram, 0x5904, 0x80002b00);
+        Put32(ram, 0x5a04, 0xbff70080);
+        Put32(ram, 0x5a0c, 0x80002c00);
+        Put32(ram, 0x5a14, 15);
+        Put32(ram, 0x5a24, 0xbff70000);
+        @"C:\KERNEL32.DLL"u8.CopyTo(ram.AsSpan(0x5c00));
+        Put32(ram, 0x5b04, 0x80002e00);
+        Put32(ram, 0x5e00, 0x4550);
+        Put32(ram, 0x5b0c, 0x80002d00);
+        Put32(ram, 0x5b14, 13);
+        Put32(ram, 0x5b24, 0xbff20000);
+        @"C:\SAMPLE.DLL"u8.CopyTo(ram.AsSpan(0x5d00));
         byte[] before = ram.ToArray();
         var result = GuestInspection.Read(ram, 0x1000);
         if (!result.System.StartsWith(win98 ? "Windows 98" : "Windows 95") ||
             result.Processes.Single() is not { Name: "SAMPLE", Address: process, Threads: 1 } ||
             result.Handles.Single() is not { Slot: 3, Target: "SFN 0212", Owner: process } ||
+            !result.ModulesComplete || result.Modules.Single() is not { Owner: process, Path: @"C:\SAMPLE.DLL" } ||
             !ram.AsSpan().SequenceEqual(before)) throw new Exception("Win9x traversal or page purity failed.");
+        Put32(ram, 0x5800, 0x80002800);
+        if (GuestInspection.Read(ram, 0x1000).ModulesComplete) throw new Exception("Circular module list accepted.");
+        Put32(ram, 0x5818, process + 4);
+        if (GuestInspection.Read(ram, 0x1000).Modules.Length != 0) throw new Exception("Foreign module attributed to process.");
         if (!win98)
         {
             Put32(ram, 0x5618, 0x80002700);
