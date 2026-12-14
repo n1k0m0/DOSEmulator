@@ -23,6 +23,10 @@ internal sealed partial class AtaPioDrive : IIoPortDevice
     public event Action? InterruptChanged;
     /// <summary>Notifies the channel only after complete DMA readiness, progress, terminal or reset state has been published.</summary>
     public event Action? DmaStateChanged;
+    /// <summary>Optional host-only I/O history, independent of the emulated ATA task file and snapshots.</summary>
+    internal AtaActivityLog? Activity { get; set; }
+    /// <summary>Physical IDE slot, independent of the channel's current selection.</summary>
+    internal int Slot { get; init; }
     /// <summary>Constructor-fixed availability; this flag does not advertise additional ATA timing modes.</summary>
     public bool DmaAvailable => _dmaAvailable;
     /// <summary>Active command direction, retained while the device loads or commits a complete sector.</summary>
@@ -272,6 +276,7 @@ internal sealed partial class AtaPioDrive : IIoPortDevice
     /// <summary>Advances the ATA task file's sector/count fields after an actual completed transfer.</summary>
     private void UpdateTaskAddress()
     {
+        Activity?.Record(_scheduler.Now, Slot, _lba - 1, _writing, _dmaDirection != AtaDmaDirection.None);
         _task[2] = (byte)_remaining; _task[3] = (byte)_lba; _task[4] = (byte)(_lba >> 8);
         _task[5] = (byte)(_lba >> 16); _task[6] = (byte)((uint)(_task[6] & 0xf0) | ((uint)(_lba >> 24) & 15));
     }

@@ -95,10 +95,17 @@ public sealed partial class DosWindow
             : adapter with { VirtualLan = value.Trim(), CableConnected = false }));
     }
 
+    /// <summary>Keeps every main action on one screen, including Exit.</summary>
+    private int MenuRows => _page == "MAIN MENU" ? 11 : SettingsMenuLayout.VisibleRows;
+    /// <summary>Fits the additional main-menu row above the existing footer.</summary>
+    private int MenuRowHeight => _page == "MAIN MENU" ? 30 : SettingsMenuLayout.RowHeight;
+    /// <summary>Shares the active page origin between drawing and click handling.</summary>
+    private int MenuFirstRow => _page == "MAIN MENU" ? 0 : SettingsMenuLayout.First(_items.Length, _selected);
+
     /// <summary>Accepts an actual overlay click without passing it to the guest PS/2 capture path.</summary>
     private void ClickMenu(int x, int y)
     {
-        int row = SettingsMenuLayout.Hit(_items.Length, _selected, x, y);
+        int row = SettingsMenuLayout.HitRow(_items.Length, MenuFirstRow, MenuRows, MenuRowHeight, x, y);
         if (row < 0) return;
         _selected = row; Activate();
     }

@@ -53,6 +53,12 @@ public sealed partial class AtaPioController : IIoPortDevice
     /// <summary>Diagnostic count of written sector count.</summary>
     public long WrittenSectorCount => _drives[0].WrittenSectorCount + _drives[1].WrittenSectorCount;
 
+    /// <summary>Attaches or removes a bounded host trace at a stopped owner boundary.</summary>
+    public void ObserveActivity(AtaActivityLog? log)
+    {
+        foreach (var drive in _drives) drive.Activity = log;
+    }
+
     /// <summary>Retains the original primary-master API for existing callers and reference benchmarks.</summary>
     public AtaPioController(DeviceScheduler scheduler, IReadOnlyBlockDevice? disk)
         : this(scheduler, disk, null, 0x1f0, 0x3f6) { }
@@ -75,7 +81,9 @@ public sealed partial class AtaPioController : IIoPortDevice
         _basePort = basePort; _controlPort = controlPort; _dmaAvailable = dmaAvailable;
         _atapi = packet; _packetIndex = packetIndex; _shadowAtapiSlave = packet is not null && packetIndex == 0 && slave is null;
         if (packet is not null) { packet.Select(packetIndex == 0); packet.InterruptChanged += UpdateInterrupt; }
-        _drives = [new(scheduler, master, dmaAvailable), new(scheduler, slave, dmaAvailable)];
+        int firstSlot = basePort == 0x1f0 ? 0 : 2;
+        _drives = [new(scheduler, master, dmaAvailable) { Slot = firstSlot },
+            new(scheduler, slave, dmaAvailable) { Slot = firstSlot + 1 }];
         foreach (var drive in _drives) drive.InterruptChanged += UpdateInterrupt;
         for (int i = 0; i < _drives.Length; i++)
         {

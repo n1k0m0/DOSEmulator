@@ -312,6 +312,8 @@ public sealed record OpticalDiscStatus(int Slot, string? Name, long Bytes);
 
 public sealed record HostSettings
 {
+    /// <summary>Shows the host's read-only live inspection window when starting the interactive frontend.</summary>
+    public bool LiveForensics { get; init; }
     /// <summary>Explicit frontend CPU engine; changing it cold-starts a fresh register file.</summary>
     public string CpuEngine { get; init; } = "software";
     /// <summary>Explicit host local calendar input at startup, restore and resume; deterministic headless runs remain opt-in.</summary>

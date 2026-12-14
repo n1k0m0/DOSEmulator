@@ -144,6 +144,7 @@ public sealed partial class DosWindow : SharpPixelsWindow
         MouseDown += e => NativeMouseButton(e.Button, true);
         MouseUp += e => NativeMouseButton(e.Button, false);
         if (!_session.Machine.IsRestoredSnapshot) _session.Machine.Running = true;
+        if (_settings.LiveForensics && _smokeDirectory is null) SetForensics(true);
         _worker = Task.Run(() =>
         {
             var hostClock = Stopwatch.StartNew();
@@ -165,6 +166,7 @@ public sealed partial class DosWindow : SharpPixelsWindow
                     {
                         _session.PumpCommands();
                         var machine = _session.Machine;
+                        _forensics?.Observe(_session);
                         bool changedMachine = !ReferenceEquals(previousMachine, machine);
                         if (!_session.UsesExternalCpu) _scenario?.Pump(machine);
                         if (!ReferenceEquals(previousMachine, machine))
@@ -232,6 +234,7 @@ public sealed partial class DosWindow : SharpPixelsWindow
     {
         if (Interlocked.Exchange(ref _closeRequested, 0) != 0) { Close(); return; }
         CompleteConfiguration();
+        if (_forensics is { Closed: true }) SetForensics(false);
         if (_settings.CpuEngine != _session.CpuEngine) { _settings = _settings with { CpuEngine = _session.CpuEngine }; SaveSettings(); }
         if (_frames.AcquireLatest() is { } nextFrame)
         {
@@ -326,14 +329,15 @@ public sealed partial class DosWindow : SharpPixelsWindow
         DrawLine(x, y, x, y + height, Color.SlateBlue); DrawLine(x + width, y, x + width, y + height, Color.Cyan);
         Text(x + 22, y + 24, DOSEIdentity.Name + " / " + _page + (_configurationDraft?.HasChanges == true ? " *" : ""), 2, Color.White);
         Text(x + 22, y + 58, "ENTER / CLICK CHANGE   LEFT/RIGHT ADJUST   PAGE UP/DOWN SCROLL   ESC BACK", 1, Color.LightSteelBlue);
-        int first = SettingsMenuLayout.First(_items.Length, _selected);
-        for (int i = first; i < Math.Min(_items.Length, first + SettingsMenuLayout.VisibleRows); i++)
+        int first = MenuFirstRow;
+        int end = Math.Min(_items.Length, first + MenuRows);
+        for (int i = first; i < end; i++)
         {
-            int rowY = SettingsMenuLayout.RowTop + (i - first) * SettingsMenuLayout.RowHeight;
+            int rowY = SettingsMenuLayout.RowTop + (i - first) * MenuRowHeight;
             if (i == _selected) DrawFilledRectangleWithAlpha(x + 12, rowY - 6, width - 24, 29, 53, 51, 85, 220);
             Text(x + 22, rowY, (i == _selected ? "> " : "  ") + SettingsMenuLayout.Label(_items[i]), 2, i == _selected ? Color.LightGoldenrodYellow : Color.LightSteelBlue);
         }
-        Text(x + 22, y + height - 100, $"ROWS {first + 1}-{Math.Min(_items.Length, first + SettingsMenuLayout.VisibleRows)} / {_items.Length}   " +
+        Text(x + 22, y + height - 100, $"ROWS {first + 1}-{end} / {_items.Length}   " +
             (_configurationDraft?.HasChanges == true ? "PENDING CHANGES / APPLY TO RESTART" : ""), 1, Color.Gray);
         if (_selected >= 0 && _selected < _items.Length) Text(x + 22, y + height - 81, _items[_selected].Length > 135 ? _items[_selected][..132] + "..." : _items[_selected], 1, Color.LightSteelBlue);
         string menuNotice = _transferTask is { IsCompleted: false } ? Volatile.Read(ref _transferInstruction) ?? _notice : _notice;
@@ -379,7 +383,8 @@ public sealed partial class DosWindow : SharpPixelsWindow
             Environment.TickCount64 >= Interlocked.Read(ref _networkRefreshAt)) RefreshNetworkStatus();
         _items = _page switch
         {
-        "MAIN MENU" => ["CONTINUE", "VIDEO SETTINGS", "MACHINE / HARDWARE", "MEDIA", "NETWORK ADAPTERS", "AUDIO SETTINGS", "RESET / POWER", "SAVED MACHINES", "TIME AND SPEED", "EXIT"],
+        "MAIN MENU" => ["CONTINUE", "VIDEO SETTINGS", "MACHINE / HARDWARE", "MEDIA", "NETWORK ADAPTERS", "AUDIO SETTINGS", "RESET / POWER", "SAVED MACHINES", "TIME AND SPEED",
+            $"LIVE FORENSICS: {(_forensics is null ? "OFF" : "ON")}", "EXIT"],
         "UNSAVED HARDWARE CHANGES" => ["APPLY CHANGES / COLD RESTART", "DISCARD CHANGES / CONTINUE", "KEEP EDITING"],
         "CPU / PLATFORM" => ["PLATFORM: " + (profile.IsP55c ? "PENTIUM MMX / OWN FX + PIIX + S3 BOARD" : profile.IsWindows95Board ? "PENTIUM PCI / 430FX + PIIX + S3" : profile.IsFxHost ? "FIXED CHIPSET TEST BOARD" : profile.IsP54c ? "PENTIUM ISA AT" : "486 ISA AT"),
             $"CPU CLOCK: {profile.CpuHz / 1_000_000} MHZ (SUPPORTED TUPLES)", $"RAM: {profile.RamMiB} MIB", "BOARD CHANGE CAN REQUIRE NEW GUEST DRIVERS",
@@ -496,7 +501,8 @@ public sealed partial class DosWindow : SharpPixelsWindow
                 case 6: OpenPage("RESET / POWER"); break;
                 case 7: OpenPage("SAVED MACHINES"); break;
                 case 8: OpenPage("TIME AND SPEED"); break;
-                case 9: Close(); break;
+                case 9: SetForensics(_forensics is null); CloseMenu(); break;
+                case 10: Close(); break;
             }
         }
         else if (_page == "TIME AND SPEED")
@@ -1326,6 +1332,7 @@ public sealed partial class DosWindow : SharpPixelsWindow
         ReleaseMouse();
         FinishNativeMouseInput();
         _stop.Cancel(); _worker?.GetAwaiter().GetResult(); ShutdownStage("worker-stopped");
+        _forensics?.Dispose();
         _videoWorker?.Dispose(); _videoWorker = null; ShutdownStage("video-worker-stopped");
         _diskCreationStop.Cancel(); _diskCreation?.GetAwaiter().GetResult(); _diskCreationStop.Dispose();
         _transferStop?.Cancel(); _transferTask?.GetAwaiter().GetResult(); _transferStop?.Dispose();

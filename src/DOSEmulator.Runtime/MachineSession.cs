@@ -37,6 +37,16 @@ public sealed class MachineSession : IDisposable
     public bool UsesExternalCpu => _execution is not null;
     /// <summary>Reads status from the active CPU owner at a stopped emulation boundary.</summary>
     public MachineStatus GetStatus() => _execution?.GetStatus() ?? Machine.GetStatus();
+    /// <summary>Inspects authoritative DRAM between execution slices without reading device registers or detaching WHPX.</summary>
+    public GuestInspection InspectGuest()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (Machine.CpuResetHeld || (Machine.HardwareResetCount != 0 && Machine.Scheduler.Now == Machine.LastResetTime))
+            return new("Guest reset", "Waiting for the guest to initialize", [], []);
+        uint? directory = _execution is not null ? _execution.PageDirectory :
+            Machine.Cpu.PagingEnabled ? Machine.Cpu.Cr3 & 0xfffff000 : null;
+        return GuestInspection.Read(Machine.Memory.PhysicalRam[..(int)Machine.Memory.DecodedRamBytes], directory);
+    }
     /// <summary>Runs a native slice and its joined presentation; software pacing remains with its established frontend.</summary>
     public void RunRealtime(TimeSpan duration, Action observe, CancellationToken cancellation = default) =>
         (_execution ?? throw new InvalidOperationException("No native CPU owner.")).RunRealtime(duration, observe, cancellation);

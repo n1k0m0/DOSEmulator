@@ -411,9 +411,13 @@ internal static class PiixIdeTests
         test("PIIX IDE DMA diagnostics follow latched drive during legal task selection", () =>
         {
             var r = new Rig(); r.Enable(); r.Prd(0x10000, 0x20000, 512, true); r.Command(0, 0, 0xca); r.Start(0, false);
+            var log = new AtaActivityLog();
+            r.Ata[0].ObserveActivity(log);
             r.Until(() => r.Ide.GetChannelState(0).WriteCommitPending); r.Ports.Write(0x1f6, 0xf0, 1);
+            Check(log.Writes == 0);
             var c = r.Ide.GetChannelState(0); Check(r.Ata[0].SelectedDriveIndex == 1 && c.DeviceIndex == 0 && c.SectorOffset == 512 && c.AtaBusy && c.WriteCommitPending);
             r.Complete(0); Check(r.Disks[0].Writes.Count == 1 && r.Disks[1].Writes.Count == 0);
+            Check(log.Recent().Single() is { Lba: 3, Slot: 0, Write: true, Dma: true });
         });
     }
 }

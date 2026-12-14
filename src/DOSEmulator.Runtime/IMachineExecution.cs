@@ -15,6 +15,8 @@ public interface IMachineExecution : IDisposable
     void Suspend();
     /// <summary>Reports the authoritative CPU position rather than the unused software register image.</summary>
     MachineStatus GetStatus();
+    /// <summary>Returns the active page directory at a stopped owner boundary, or null without paging.</summary>
+    uint? PageDirectory { get; }
     /// <summary>Runs one bounded real-time owner window; observers complete before the next CPU slice.</summary>
     void RunRealtime(TimeSpan duration, Action observe, CancellationToken cancellation);
     /// <summary>Applies explicit RTC input between completed native slices without copying or detaching shared RAM.</summary>

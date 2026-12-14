@@ -61,6 +61,7 @@ void Test(string name, Action action) => tests.Add((name, () => { action(); retu
 // Registers one named asynchronous regression in the surrounding runner.
 void AsyncTest(string name, Func<Task> action) => tests.Add((name, action));
 CowDurabilityTests.AddTo(Test);
+ForensicsTests.AddTo(Test);
 MmxTests.AddTo(Test);
 MmxBoundaryTests.AddTo(Test);
 VoodooDacTests.AddTo(Test);
@@ -166,6 +167,26 @@ Test("ATA absent slave does not alias master", () => { using var d = new MemoryD
 Test("ATA out-of-range reads return IDNF", () => { using var d = new MemoryDisk(new byte[512],"t"); var s = new DeviceScheduler(); var a = new AtaPioController(s,d); AtaRead(a,1,1); s.AdvanceTo(5000); Equal((byte)0x51,a.Status); Equal(0x10u,a.Read(0x1f1,1)); });
 Test("ATA write command is rejected without touching media", () => { using var d = new MemoryDisk(new byte[512],"t"); var a = new AtaPioController(new(),d); a.Write(0x1f7,0x30,1); Equal((byte)0x51,a.Status); Equal(4u,a.Read(0x1f1,1)); });
 Test("ATA reset cancels pending read", () => { using var d = new MemoryDisk(new byte[512],"t"); var s = new DeviceScheduler(); var a = new AtaPioController(s,d); AtaRead(a); a.Write(0x3f6,4,1); a.Write(0x3f6,0,1); s.AdvanceTo(5000); Equal((byte)0x50,a.Status); True(!a.InterruptAsserted); });
+Test("Forensics ATA coalesces completed PIO sectors and detaches without changing the drive", () =>
+{
+    using var disk = new MemoryDisk(new byte[2048], "trace");
+    var clock = new DeviceScheduler();
+    var ata = new AtaPioController(clock, disk);
+    var trace = new AtaActivityLog();
+    ata.ObserveActivity(trace);
+    AtaRead(ata, 3, 1);
+    for (int sector = 0; sector < 3; sector++)
+    {
+        clock.AdvanceTo(clock.Now + 5000);
+        for (int i = 0; i < 255; i++) ata.Read(0x1f0, 2);
+        Equal((long)sector, trace.Reads);
+        if (sector == 2) ata.ObserveActivity(null);
+        ata.Read(0x1f0, 2);
+    }
+    Equal(3L, ata.ReadSectorCount);
+    Equal(2L, trace.Reads);
+    True(trace.Recent().Single() is { Lba: 1, Sectors: 2, Slot: 0, Write: false, Dma: false });
+});
 Test("ATA IDENTIFY advertises LBA and correct size", () => { using var d = new MemoryDisk(new byte[1024],"t"); var s = new DeviceScheduler(); var a = new AtaPioController(s,d); a.Write(0x1f7,0xec,1); s.AdvanceTo(5000); ushort[] words = new ushort[256]; for(int i=0;i<256;i++) words[i]=(ushort)a.Read(0x1f0,2); Equal((ushort)0x200,words[49]); Equal((ushort)2,words[60]); });
 Test("raw disk cannot modify original file", () =>
 {

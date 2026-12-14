@@ -18,6 +18,7 @@ DOSE is a personal IBM PC emulator written in C# for exploring DOS-era hardware,
 - Use NAT, Host-only, or Bridged networking with the supported virtual network cards. Bridged mode requires a separately installed Npcap-compatible capture driver.
 - Import one host file at a time into a running Windows 95 or 98 guest over NAT with the [DOSE Tools guest helper](docs/GUEST-TOOLS-TRANSFER.md).
 - Explore FAT12/16/32 IMG/COW disks offline with the [DOSE Disk Explorer](docs/DISK-EXPLORER.md), including file and folder import/export.
+- In this source build, open **Ctrl+Alt+F10 → Live Forensics** to [inspect a running DOS or Windows 95/98 guest](docs/LIVE-FORENSICS.md) in a separate window without installing guest tools.
 
 ## Screenshots
 

@@ -37,6 +37,9 @@ public sealed class WhpxExecutionFactory : IMachineExecutionFactory
         private long _resetCount = machine.HardwareResetCount;
         /// <summary>The powered device graph stays with the common session through native partition replacement.</summary>
         public PcMachine Machine => machine;
+        /// <summary>Reads CR0 and CR3 from the stopped virtual processor, including retained RAM windows.</summary>
+        public uint? PageDirectory => (_session!.GetRegister(0x1c) & 0x80000000) != 0
+            ? (uint)_session.GetRegister(0x1e) & 0xfffff000 : null;
         /// <summary>Creates only one native partition at a time in this GUI process.</summary>
         public void Activate()
         {

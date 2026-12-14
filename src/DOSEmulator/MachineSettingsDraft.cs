@@ -88,10 +88,14 @@ internal static class SettingsMenuLayout
     /// <summary>Bounds long display rows while preserving their full value for the selected-row detail area.</summary>
     internal static string Label(string value) => value.Length <= 66 ? value : value[..63] + "...";
     /// <summary>Maps a logical overlay click to one visible row without accepting the title, footer or offscreen rows.</summary>
-    internal static int Hit(int count, int selected, int x, int y)
+    internal static int Hit(int count, int selected, int x, int y) =>
+        HitRow(count, First(count, selected), VisibleRows, RowHeight, x, y);
+
+    /// <summary>Uses the same visible range and spacing as the rendered page.</summary>
+    internal static int HitRow(int count, int first, int rows, int spacing, int x, int y)
     {
-        if (x < Left + 12 || x >= Left + Width - 12 || y < RowTop - 6 || y >= RowTop - 6 + VisibleRows * RowHeight) return -1;
-        int index = First(count, selected) + (y - RowTop + 6) / RowHeight;
+        if (x < Left + 12 || x >= Left + Width - 12 || y < RowTop - 6 || y >= RowTop - 6 + rows * spacing) return -1;
+        int index = first + (y - RowTop + 6) / spacing;
         return index < count ? index : -1;
     }
 }
