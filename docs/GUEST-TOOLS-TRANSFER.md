@@ -9,9 +9,11 @@ and integrity verification. The host must present one explicitly selected
 source through the local gateway; the guest executable does not enumerate host
 paths or open host files.
 
-For the current development build, choose **Network → Import one file to
-C:\Share…** in the emulator menu, then open **Start → Programs → DOSE Tools →
-Import File from DOSE** and enter the one-time code shown in the emulator.
+With DOSE 0.1.3, install DOSE Tools in the guest from the matching ISO in the
+[GitHub release](https://github.com/n1k0m0/DOSEmulator/releases/tag/v0.1.3).
+Choose **Network → Import one file to C:\Share…** in the emulator menu, then
+open **Start → Programs → DOSE Tools → Import File from DOSE** and enter the
+one-time code shown in the emulator.
 The equivalent command is `C:\DOSETOOLS\DOSEIMPORT.EXE <16-hex-code>`. The
 headless alternative is
 `DOSEmulator.Headless --serve-dose-import <selected-host-file>` followed by the
@@ -19,9 +21,8 @@ same guest command with the code printed by the host. The menu prompts only afte
 listener binds. It closes after its single ACK/ABORT transaction, when the
 window closes, or when that VM resets, is replaced, or changes its network
 connection. The VM must have a working connected NAT
-RTL8029/TCP/IP setup. This is a manual development path, not an automatically
-started background service. The new GUI action is compiled and statically
-reviewed; native menu interaction remains untested.
+RTL8029/TCP/IP setup. Each import is started manually. The GUI action is
+compiled and statically reviewed. Native menu interaction remains untested.
 
 ## DOSETF02 wire format
 

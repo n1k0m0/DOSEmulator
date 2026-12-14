@@ -8,7 +8,7 @@ RTL8029- oder 3dfx-Treiber. Welche Originaltreiber auf einer bestimmten VM
 tatsächlich eingerichtet und geprüft sind, steht in der
 [Treiber-Abnahmematrix](DRIVER-INSTALLATION-STATUS.md).
 
-Die folgenden Paketdateien liegen lokal nach dem [Neubau](#neubau) unter `artifacts/guest-installers/`. Generierte EXEs, CD-Images und private Prüfnachweise werden nicht im Git-Repository veröffentlicht.
+Die CD-Images für beide Gastversionen gibt es als optionale Downloads im [GitHub-Release](https://github.com/n1k0m0/DOSEmulator/releases/tag/v0.1.3). Ein lokaler [Neubau](#neubau) legt die CD-Images und eigenständigen Installer unter `artifacts/guest-installers/` ab.
 
 | Gast | CD-Image | Eigenständiger Installer |
 | --- | --- | --- |

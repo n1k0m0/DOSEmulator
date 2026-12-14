@@ -4,7 +4,7 @@
 
 DOSE is a personal IBM PC emulator written in C# for exploring DOS-era hardware, Windows 95/98, and classic games. It combines a software x86 engine with optional Windows Hypervisor Platform (WHPX) acceleration, a configurable PC, sound and video devices, snapshots, and a single-window settings overlay. Like my [C64Emulator](https://github.com/n1k0m0/C64Emulator), it is a hands-on emulator project and an opportunity to learn from real software and hardware behavior.
 
-**Latest Windows release:** [DOSE Emulator 0.1.2](https://github.com/n1k0m0/DOSEmulator/releases/tag/v0.1.2) provides a self-contained x64 setup. Installed copies check this repository's GitHub Releases at startup and ask before downloading an update. The [installer and update notes](docs/INSTALLER-AND-UPDATES.md) describe what is included.
+**Latest Windows release:** [DOSE Emulator 0.1.3](https://github.com/n1k0m0/DOSEmulator/releases/tag/v0.1.3) provides a self-contained x64 setup. Installed copies check this repository's GitHub Releases at startup and ask before downloading an update. The [installer and update notes](docs/INSTALLER-AND-UPDATES.md) describe what is included.
 
 <br clear="left">
 
@@ -16,6 +16,7 @@ DOSE is a personal IBM PC emulator written in C# for exploring DOS-era hardware,
 - Display VGA/S3 output and MiniGlide presentation in the emulator window. A separate compatible Glide-2 host library enables the optional host Glide bridge; the original Voodoo hardware path is also under development.
 - Save and load complete machine snapshots with the matching engine and format. Keep disk changes in copy-on-write journals.
 - Use NAT, Host-only, or Bridged networking with the supported virtual network cards. Bridged mode requires a separately installed Npcap-compatible capture driver.
+- Import one host file at a time into a running Windows 95 or 98 guest over NAT with the [DOSE Tools guest helper](docs/GUEST-TOOLS-TRANSFER.md).
 - Explore FAT12/16/32 IMG/COW disks offline with the [DOSE Disk Explorer](docs/DISK-EXPLORER.md), including file and folder import/export.
 
 ## Screenshots

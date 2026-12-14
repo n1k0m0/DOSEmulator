@@ -3,7 +3,7 @@
 #requires -Version 7.4
 [CmdletBinding()]
 param([string]$Version = '', [string]$OutputRoot = 'artifacts/release', [switch]$SkipPublish)
-$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'common.ps1')
 $root = Split-Path -Parent $PSScriptRoot
 if (!$Version) { $Version = [IO.File]::ReadAllText((Join-Path $root 'VERSION')).Trim() }
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a numeric three-part release version.' }
@@ -45,4 +45,4 @@ if ($actual -ne $Version -and !$actual.StartsWith($Version + '+', [StringCompari
 if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compilation failed.' }
 $setup = Join-Path $output "DOSEmulator-$Version-win-x64-setup.exe"
 if (!(Test-Path -LiteralPath $setup)) { throw 'Setup file missing.' }
-Get-FileHash -LiteralPath $setup -Algorithm SHA256 | Select-Object Path,Hash
+Get-DosFileHash -LiteralPath $setup -Algorithm SHA256 | Select-Object Path,Hash

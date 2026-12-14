@@ -3,7 +3,7 @@
 #requires -Version 7.4
 [CmdletBinding()]
 param([string]$OutputRoot = 'VMs/Tools/DiskExplorer', [switch]$RunTests)
-$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'common.ps1')
 $root = Split-Path -Parent $PSScriptRoot
 $output = [IO.Path]::GetFullPath($OutputRoot, $root)
 $build = Join-Path $output '_work/Build'
@@ -48,7 +48,7 @@ exit /b %errorlevel%
         [IO.File]::WriteAllText((Join-Path $root 'VMs/Open-Disks.cmd'), $shortcut)
     }
     $files = @(Get-ChildItem -LiteralPath $app -File -Recurse | ForEach-Object {
-        [pscustomobject]@{path=[IO.Path]::GetRelativePath($app, $_.FullName);bytes=$_.Length;sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
+        [pscustomobject]@{path=[IO.Path]::GetRelativePath($app, $_.FullName);bytes=$_.Length;sha256=(Get-DosFileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
     })
     [pscustomobject]@{product='DOSE Disk Explorer';framework='net10.0-windows';sourceCommit=(git rev-parse HEAD);files=$files} |
         ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $output 'package-manifest.json') -Encoding utf8
