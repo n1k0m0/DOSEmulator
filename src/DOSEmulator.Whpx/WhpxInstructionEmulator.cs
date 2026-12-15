@@ -13,6 +13,9 @@ internal sealed unsafe partial class WhpxInstructionEmulator : IDisposable
     private readonly nint _partition;
     private readonly MemoryBus _bus;
     private readonly IoPortBus _ports;
+    private static readonly uint[] SectorOutRegisters = [6, WhpxNative.Rcx, WhpxNative.Rip];
+    private static readonly uint[] SectorInRegisters = [7, WhpxNative.Rcx, WhpxNative.Rip];
+    private readonly WhpxNative.RegisterValue[] _sectorResult = new WhpxNative.RegisterValue[3];
     private readonly MemoryCallback _memoryCallback;
     private readonly IoCallback _ioCallback;
     private readonly GetRegistersCallback _getRegistersCallback;
@@ -96,6 +99,7 @@ internal sealed unsafe partial class WhpxInstructionEmulator : IDisposable
     /// <summary>Emulates the actual string-I/O instruction and admits only preflighted fallbacks without replaying a completed port effect.</summary>
     internal void EmulateIo(byte[] exit)
     {
+        if (TryTransferIdeSector(exit)) return;
         _callbackFailure = null;
         _ioOperations = 0;
         _memoryOperations = 0;
@@ -116,6 +120,78 @@ internal sealed unsafe partial class WhpxInstructionEmulator : IDisposable
                     $"lastMemory={_lastMemoryAddress:X}/{_lastMemoryWidth}/{_lastMemoryWasRead}, " +
                     $"translated={_lastGva:X}/{_lastGpa:X}/{_lastTranslation}).");
         }
+    }
+
+    /// <summary>Executes the BIOS's forward, 16-bit ES:SI/DI sector transfers after checking both RAM pages.</summary>
+    private bool TryTransferIdeSector(ReadOnlySpan<byte> exit)
+    {
+        ushort port = BinaryPrimitives.ReadUInt16LittleEndian(exit[72..]);
+        if (port is not (0x1f0 or 0x170)) return false;
+        uint access = BinaryPrimitives.ReadUInt32LittleEndian(exit[68..]);
+        bool output = access == 0x35;
+        int length = output ? 3 : 2;
+        if (exit[48] < length || (exit[10] & 15) != length) return false;
+        if (output)
+        {
+            if (exit[52] != 0x26 || exit[53] != 0xf3 || exit[54] != 0x6f) return false; // ES REP OUTSW
+        }
+        else if (access != 0x34 || exit[52] != 0xf3 || exit[53] != 0x6d) return false; // REP INSW
+
+        // WHV_VP_EXIT_CONTEXT and WHV_X64_IO_PORT_ACCESS_CONTEXT describe this one stopped instruction.
+        // Leave protected segments, debug/trap state, backwards transfers and wrapping to the full decoder.
+        ushort execution = BinaryPrimitives.ReadUInt16LittleEndian(exit[8..]);
+        ulong flags = BinaryPrimitives.ReadUInt64LittleEndian(exit[40..]);
+        ulong rip = BinaryPrimitives.ReadUInt64LittleEndian(exit[32..]);
+        ulong cx = BinaryPrimitives.ReadUInt64LittleEndian(exit[88..]);
+        ulong index = BinaryPrimitives.ReadUInt64LittleEndian(exit[(output ? 96 : 104)..]);
+        ulong es = BinaryPrimitives.ReadUInt64LittleEndian(exit[128..]);
+        const ushort longModeDebugOrInterrupt = 0x10 | 0x20 | 0x40 | 0x1000;
+        const ulong trapDirectionOrResume = 0x100 | 0x400 | 0x10000;
+        if ((execution & longModeDebugOrInterrupt) != 0 || ((execution & 4) != 0) != ((flags & 0x20000) != 0) ||
+            (flags & trapDirectionOrResume) != 0 || BinaryPrimitives.ReadUInt64LittleEndian(exit[16..]) != 0xf0000 ||
+            BinaryPrimitives.ReadUInt32LittleEndian(exit[24..]) != 0xffff ||
+            BinaryPrimitives.ReadUInt16LittleEndian(exit[28..]) != 0xf000 || (exit[31] & 0x40) != 0 ||
+            rip > 0xffffu - (uint)length || (ushort)cx != 256 || (ushort)index >= 0xfe00 ||
+            es != (uint)BinaryPrimitives.ReadUInt16LittleEndian(exit[140..]) << 4 ||
+            BinaryPrimitives.ReadUInt32LittleEndian(exit[136..]) != 0xffff ||
+            (BinaryPrimitives.ReadUInt16LittleEndian(exit[142..]) & ~0x60) != 0x93) return false;
+
+        ulong linear = es + (ushort)index;
+        int first = Math.Min(512, 4096 - (int)(linear & 4095));
+        uint secondAddress = 0;
+        // The two pages may be unrelated. Fall back on a split word or any unverified mapping.
+        if ((first & 1) != 0 || !TryMapIdePage(linear, first, output, out uint address) ||
+            first < 512 && !TryMapIdePage(linear + (uint)first, 512 - first, output, out secondAddress)) return false;
+
+        // No decoder retry after the first port effect. The ATA device still owns DRQ, scheduling and commit.
+        TransferIdeWords(port, output, address, first);
+        if (first < 512) TransferIdeWords(port, output, secondAddress, 512 - first);
+
+        _sectorResult[0] = new(index + 512);
+        _sectorResult[1] = new(cx & ~0xffffUL);
+        _sectorResult[2] = new(rip + (uint)length);
+        WhpxNative.Check(WhpxNative.WHvSetVirtualProcessorRegisters(_partition, 0,
+            output ? SectorOutRegisters : SectorInRegisters, 3, _sectorResult), "complete BIOS IDE sector");
+        return true;
+    }
+
+    /// <summary>Validates one page fragment for this instruction only, including WHP access rights and bus mappings.</summary>
+    private bool TryMapIdePage(ulong linear, int length, bool output, out uint address)
+    {
+        int hr = WhpxNative.WHvTranslateGva(_partition, 0, linear, output ? 0x11u : 0x12u,
+            out ulong result, out ulong physical);
+        address = (uint)physical;
+        return hr >= 0 && result == 0 && physical <= uint.MaxValue && (physical & 4095) == (linear & 4095) &&
+            _bus.TryGetReadOnlyRamSpan(address, length, out _);
+    }
+
+    /// <summary>Issues the original ordered 16-bit port and RAM accesses for a fully preflighted page fragment.</summary>
+    private void TransferIdeWords(ushort port, bool output, uint address, int length)
+    {
+        if (output)
+            for (uint i = 0; i < length; i += 2) _ports.Write(port, _bus.ReadWord(address + i), 2);
+        else
+            for (uint i = 0; i < length; i += 2) _bus.WriteWord(address + i, (ushort)_ports.Read(port, 2));
     }
 
     // Win98 can exit on a 16-bit protected-mode REP OUTSW.

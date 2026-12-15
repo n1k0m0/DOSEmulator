@@ -191,12 +191,26 @@ Executable ROM/PAM copies are reconciled separately. There is no whole-RAM
 dirty-bitmap sweep at every native exit.
 
 Scalar ports execute each original read/write with its exact width and side
-effects. Input accumulator and RIP completion share one native register call.
-String transfers retain the checked instruction-emulator fallback: all RAM
-operands are validated before consuming ports, and completed I/O is never
-replayed. Both legal ES/REP prefix orders are supported for protected OUTSW.
+effects. The stopped I/O exit supplies RAX. The owner reuses register buffers
+and commits the input accumulator and RIP in one native call.
+
+For the BIOS's forward 256-word `ES REP OUTSW` and `REP INSW` on either IDE
+data port, the owner checks the real-mode or V86 exit and translates each
+touched guest page once. It checks both fragments for ordinary RAM before
+issuing any port operation. The pages need not be physically adjacent.
+An odd split through a word or any other unverified operand uses the original
+decoder. Each admitted sector still performs 256 ordered word accesses on the
+bus. No translation survives the instruction and no completed I/O is replayed.
+Both legal ES/REP prefix orders remain supported for protected OUTSW.
 VGA and S3 MMIO still reach the actual DOSE bus. No unqualified read/write VGA
 mapping, disk worker or audio worker was added.
+
+During a Windows 98 SE Explorer CD copy with live inspection off, long runs of
+two-sector ATA writes coincided with a stationary guest display. Frame captures
+continued while the ATA counters advanced. Individual synchronous journal
+writes also occasionally took over one second on the test host. The WHPX
+optimization reduces CPU work per transfer. It retains the [durable sector
+commit](hardware/DISK-JOURNAL.md) and cannot bound host storage latency.
 
 Three narrowly verified flat-32 pixel-loop families can execute up to 32 complete
 iterations per admission. Current code bytes, descriptors, debug/event/IRQ

@@ -28,7 +28,8 @@ public sealed class WhpxMappedMachine : IDisposable
         WhpxNative.DeliverabilityNotifications
     ];
     private static readonly uint[] GlideInputRegisters = [WhpxNative.Rax, WhpxNative.Rcx, 6];
-    private static readonly uint[] GlideOutputRegisters = [WhpxNative.Rax, WhpxNative.Rip];
+    private static readonly uint[] PortResultRegisters = [WhpxNative.Rax, WhpxNative.Rip];
+    private static readonly uint[] PortWriteRegisters = [WhpxNative.Rip];
     private static readonly uint[] CatchupRegisters = [WhpxNative.Rflags, WhpxNative.InterruptState, WhpxNative.PendingInterruption, WhpxNative.PendingEvent];
     /// <summary>Services the owning board reset edges before another native opcode; true inhibits fetch while RESET is held.</summary>
     internal Func<bool>? ServiceHardwareBoundary { get; set; }
@@ -40,7 +41,7 @@ public sealed class WhpxMappedMachine : IDisposable
     private readonly uint _nominalCpuHz;
     private readonly byte[] _exit = new byte[4096];
     private readonly WhpxNative.RegisterValue[] _glideInputValues = new WhpxNative.RegisterValue[3];
-    private readonly WhpxNative.RegisterValue[] _glideOutputValues = new WhpxNative.RegisterValue[2];
+    private readonly WhpxNative.RegisterValue[] _portResult = new WhpxNative.RegisterValue[2];
     private readonly WhpxNative.RegisterValue[] _catchupValues = new WhpxNative.RegisterValue[4];
     private readonly WhpxPhysicalMemory _memory;
     private readonly WhpxInstructionEmulator _emulator;
@@ -722,27 +723,33 @@ public sealed class WhpxMappedMachine : IDisposable
                 "read Glide call registers");
             uint result = _glidePassThrough.Invoke((uint)_glideInputValues[0].Low,
                 (uint)_glideInputValues[1].Low, (uint)_glideInputValues[2].Low);
-            _glideOutputValues[0] = new(result);
-            _glideOutputValues[1] = new(nextIp);
-            WhpxNative.Check(WhpxNative.WHvSetVirtualProcessorRegisters(_partition, 0,
-                GlideOutputRegisters, 2, _glideOutputValues),
-                "complete Glide host call");
+            CompletePortRead(result, nextIp);
             return;
         }
-        ulong rax = ReadRegister(WhpxNative.Rax).Low;
+        // WHV_X64_IO_PORT_ACCESS_CONTEXT already contains the stopped accumulator for IN and OUT.
+        ulong rax = BinaryPrimitives.ReadUInt64LittleEndian(_exit.AsSpan(80));
         uint mask = width == 4 ? uint.MaxValue : (uint)((1UL << (width * 8)) - 1);
         if ((info & 1) != 0)
         {
             _ports.Write(port, (uint)rax & mask, width);
-            SetRegister(WhpxNative.Rip, new(nextIp));
+            _portResult[0] = new(nextIp);
+            WhpxNative.Check(WhpxNative.WHvSetVirtualProcessorRegisters(_partition, 0,
+                PortWriteRegisters, 1, _portResult), "complete scalar port output");
         }
         else
         {
             uint read = _ports.Read(port, width) & mask;
-            uint[] names = [WhpxNative.Rax, WhpxNative.Rip];
-            WhpxNative.RegisterValue[] values = [new((rax & ~mask) | read), new(nextIp)];
-            WhpxNative.Check(WhpxNative.WHvSetVirtualProcessorRegisters(_partition, 0, names, 2, values), "complete scalar port input");
+            CompletePortRead((rax & ~mask) | read, nextIp);
         }
+    }
+
+    /// <summary>Commits the accumulator and next instruction together using this stopped VP's scratch space.</summary>
+    private void CompletePortRead(ulong accumulator, ulong nextIp)
+    {
+        _portResult[0] = new(accumulator);
+        _portResult[1] = new(nextIp);
+        WhpxNative.Check(WhpxNative.WHvSetVirtualProcessorRegisters(_partition, 0,
+            PortResultRegisters, 2, _portResult), "complete port result");
     }
 
     /// <summary>Reads the requested native register through the owning partition.</summary>

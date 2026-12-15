@@ -47,6 +47,13 @@ internal static class NativeRealtimeChecks
         CheckSharedRam();
         CheckPendingHaltWake(false);
         CheckPendingHaltWake(true);
+        foreach (bool output in new[] { false, true })
+        {
+            CheckBiosSector(output, 0x1f0, 0x1c10);
+            CheckBiosSector(output, 0x170, 0x1d00);
+            CheckBiosSector(output, 0x1f0, 0x1da2);
+            CheckBiosSector(output, 0x1f0, 0x1d81);
+        }
         foreach (bool repeatFirst in new[] { false, true })
             foreach (bool backwards in new[] { false, true })
                 foreach (int count in new[] { 1, 64 }) CheckWordPrefixOrder(repeatFirst, backwards, count);
@@ -136,6 +143,43 @@ internal static class NativeRealtimeChecks
             (tsd?timestamp==0:timestamp>0&&timestamp<=clock.ClockTicks(100_000_000))&&run.PicInterrupts==0,
             "CPL3 timestamp permission used XMM storage instead of CR4.TSD, or its real privilege-switch handler differs.");
         Console.WriteLine($"PASS: actual CPL3 RDTSC TSD={(tsd?1:0)}, XMM3={xmm}, native IDT/TSS ring-zero {(tsd?"#GP":"completion")} handler.");
+    }
+
+    /// <summary>Checks BIOS sector I/O in ordinary RAM, at a page edge, across two pages and with a split word.</summary>
+    private static void CheckBiosSector(bool output, ushort port, ushort offset)
+    {
+        var memory = new MemoryBus(2 << 20);
+        var ports = new IoPortBus();
+        var device = new SequentialWordPort();
+        ports.Map(port, 2, device);
+        byte[] code = output ? [0x26, 0xf3, 0x6f, 0xf4] : [0xf3, 0x6d, 0xf4];
+        code.CopyTo(memory.Ram, 0xf1000);
+        const ushort es = 0x210;
+        int address = (es << 4) + offset;
+        var expected = (byte[])memory.Ram.Clone();
+        for (int i = 0; i < 256; i++)
+            BitConverter.GetBytes((ushort)i).CopyTo(expected, address + 2 * i);
+        if (output) expected.CopyTo(memory.Ram, 0);
+
+        using var cpu = new WhpxMappedMachine(memory, ports, new Pic8259(), new DeviceScheduler());
+        cpu.SetEntry(0xf000, 0x1000);
+        var state = cpu.CaptureCpuState();
+        // Set a nonzero ES and preserve the high halves of both indices and the REP counter.
+        void Set(uint name, ulong low, ulong high = 0) =>
+            state.Registers[Array.FindIndex(state.Registers, r => r.Name == name)] = new(name, low, high);
+        Set(0x12, es << 4, 0xffffUL | ((ulong)es << 32) | (0x93UL << 48));
+        Set(1, 0xabcd0100); Set(2, 0x12340000u | port);
+        Set(6, 0x56780000u | offset); Set(7, 0x9abc0000u | offset);
+        cpu.RestoreCpuState(state);
+        var run = cpu.RunUntilHalt(TimeSpan.FromSeconds(5));
+        Require(run.IoExits == 1 && device.Writes == (output ? 256 : 0) && device.Reads == (output ? 0 : 256) &&
+            !device.BadWrite && memory.Ram.AsSpan().SequenceEqual(expected) &&
+            cpu.GetRegister(1) == 0xabcd0000 && cpu.GetRegister(2) == (0x12340000u | port) &&
+            cpu.GetRegister(6) == 0x56780000u + offset + (output ? 512u : 0u) &&
+            cpu.GetRegister(7) == 0x9abc0000u + offset + (output ? 0u : 512u) &&
+            cpu.GetRegister(0x10) == 0x1000UL + (uint)code.Length && cpu.CaptureCpuState().Halted,
+            "BIOS sector changed word order, port count, ES buffer, indices or instruction boundary.");
+        Console.WriteLine($"PASS: BIOS {(output ? "OUTSW" : "INSW")} port {port:X}, sector at {address:X}.");
     }
 
     /// <summary>Runs both legal ES/REP prefix orders through a real 16-bit protected OUTSW, including DF and high index/count bits.</summary>
