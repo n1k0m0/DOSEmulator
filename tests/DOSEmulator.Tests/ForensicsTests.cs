@@ -16,6 +16,7 @@ internal static class ForensicsTests
     public static void AddTo(Action<string, Action> test)
     {
         test("Forensics RAM heatmap uses a baseline, honors holes and resets its history", CheckRam);
+        test("Forensics disk heatmaps retain completed sectors across trace gaps and isolate IDE slots", CheckDiskMaps);
         test("Forensics FAT12 follows fragmented files and observes committed create, move and delete writes", CheckFiles);
         test("Forensics distinguishes the default completed test sector from a guest still booting", () =>
         {
@@ -112,6 +113,55 @@ internal static class ForensicsTests
             throw new Exception("History escaped reset.");
     }
 
+    /// <summary>Exercises partial sectors, merged transfers, short final cells, ring overflow and a hardware reset.</summary>
+    private static void CheckDiskMaps()
+    {
+        using var session = new MachineSession(PcMachine.CreateWithDisks(new(),
+            [new MemoryDisk(new byte[4099 * 512], "odd"), null, null, new MemoryDisk(new byte[512], "tiny")]));
+        var pc = session.Machine;
+        using var probe = new LiveInspector();
+        var initial = probe.Observe(session, 0, 0)!;
+        if (initial.DiskMaps is not [{ Slot: 0, SectorsPerCell: 3 } first, { Slot: 3, SectorsPerCell: 1 }] ||
+            first.Range(0) != (0, 2) || first.Range(first.Cells.Length - 1) != (4098, 4098) ||
+            first.CellAt(-1) != -1 || first.CellAt(4099) != -1 || first.Cells.Length > 2048)
+            throw new Exception("Disk geometry or drive order differs.");
+
+        // Issue PIO reads directly on each channel, including a sample before the final word.
+        void Read(int lba, int count = 1, bool slave = false)
+        {
+            var ata = slave ? pc.SecondaryAta : pc.Ata;
+            ushort port = slave ? (ushort)0x170 : (ushort)0x1f0;
+            ata.Write((ushort)(port + 6), slave ? 0xf0u : 0xe0u, 1);
+            ata.Write((ushort)(port + 2), (uint)count, 1);
+            ata.Write((ushort)(port + 3), (byte)lba, 1);
+            ata.Write((ushort)(port + 4), (uint)lba >> 8, 1);
+            ata.Write((ushort)(port + 7), 0x20, 1);
+            for (int i = 0; i < count; i++)
+            {
+                pc.Scheduler.AdvanceTo(pc.Scheduler.Now + 5000);
+                for (int word = 0; word < 255; word++) ata.Read(port, 2);
+                if (lba == 2 && i == 0 && !ReferenceEquals(first, probe.Observe(session, 0, 500)!.DiskMaps[0]))
+                    throw new Exception("A partial read changed the heatmap.");
+                ata.Read(port, 2);
+            }
+        }
+        Read(2, 3);
+        Read(4098);
+        for (int i = 0; i < 160; i++) Read(0, slave: true);
+        var busy = probe.Observe(session, 0, 1000)!;
+        var cells = busy.DiskMaps[0].Cells.Span;
+        var tiny = busy.DiskMaps[1].Cells.Span[0];
+        if (cells[0].Reads != 1 || cells[1].Reads != 2 || cells[^1].Reads != 1 ||
+            tiny.Reads != 160 || tiny.Writes != 0 || tiny.LastRead != pc.Scheduler.Now ||
+            busy.Reads != 164 || !busy.Events.Any(e => e.Action == "Trace gap") ||
+            first.Cells.Span[0] != default || initial.DiskMaps[1].Cells.Span[0] != default)
+            throw new Exception("Heat was lost, counted twice or shared with a previous sample.");
+        pc.HardwareReset();
+        var reset = probe.Observe(session, 0, 1100)!;
+        if (reset.Epoch == busy.Epoch || reset.DiskMaps.Any(d => d.Cells.Span.ContainsAnyExcept(default(AtaHeatCell))))
+            throw new Exception("Disk heat survived reset.");
+    }
+
     /// <summary>Uses the real PIO commit boundary and a private copy-on-write disk with a tiny unpartitioned FAT12 volume.</summary>
     private static void CheckFiles()
     {
@@ -167,6 +217,10 @@ internal static class ForensicsTests
                 throw new Exception("Missing VFAT create.");
             Transfer(5, null);
             if (Sample().Recent[0].FirstPath != @"\My Report.txt") throw new Exception("Fragmented cluster not resolved.");
+            Transfer(2, null);
+            var mixed = Sample().DiskMaps.Single().Cells.Span[2];
+            if (mixed is not { Writes: 1, Reads: 1 } || mixed.LastWrite >= mixed.LastRead)
+                throw new Exception("Sector activity lost its direction or last completion time.");
             root[0] = 0xe5;
             "CHANGED TXT"u8.CopyTo(root.AsSpan(32));
             Transfer(2, root);
@@ -178,7 +232,8 @@ internal static class ForensicsTests
             Transfer(2, root);
             var removed = Sample();
             if (removed.Files.Length != 0 || !removed.Events.Any(e => e.Action == "Entry removed") ||
-                removed.Reads != 1 || removed.Writes != 4 || !File.ReadAllBytes(path).AsSpan().SequenceEqual(image))
+                removed.Reads != 2 || removed.Writes != 4 || removed.DiskMaps.Single().Cells.Span[2].Writes != 4 ||
+                !File.ReadAllBytes(path).AsSpan().SequenceEqual(image))
                 throw new Exception("Unexpected media writes, counters or stale file.");
         }
         finally { File.Delete(path + ".cow"); File.Delete(path); }

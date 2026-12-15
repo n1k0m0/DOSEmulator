@@ -11,7 +11,11 @@ public sealed record DiskRange(AtaAccess Transfer, string FirstPath);
 /// <summary>Detached host data for one refresh. No live machine or drive reference crosses the thread boundary.</summary>
 public sealed record ForensicSample(GuestInspection Guest, string Engine, bool Running, int RamMiB,
     ulong GuestTime, long Reads, long Writes, DiskRange[] Recent, RamView Memory,
-    ForensicEvent[] Events, FatEntry[] Files, string FileStatus, long Epoch);
+    ForensicEvent[] Events, FatEntry[] Files, string FileStatus, long Epoch)
+{
+    /// <summary>Physical IDE activity since this monitoring epoch began, ordered by attached slot.</summary>
+    public AtaHeatmap[] DiskMaps { get; init; } = [];
+}
 
 /// <summary>Bounded sampling on the emulation owner, between execution slices. One inspector belongs to one window.</summary>
 public sealed class LiveInspector : IDisposable
@@ -57,7 +61,7 @@ public sealed class LiveInspector : IDisposable
         string status = disks.Length == 0 ? "No IDE hard disks" : string.Join("    ·    ", disks.Select(d => d.Status));
         return _last = new(guest, session.CpuEngine, machine.Running, machine.Profile.RamMiB,
             time, _disk.Reads, _disk.Writes, _recent.Reverse().ToArray(), _ram.Read(ram, pageAddress),
-            _history.Snapshot(), _files, status, _epoch);
+            _history.Snapshot(), _files, status, _epoch) { DiskMaps = _disk.Heatmaps() };
     }
 
     /// <summary>Discards all historical state when the machine or reset epoch changes.</summary>
@@ -73,7 +77,11 @@ public sealed class LiveInspector : IDisposable
         _bursts.Clear();
         _recent.Clear();
         for (int slot = 0; slot < _volumes.Length; slot++)
-            if (machine.DiskAt(slot) is { } disk) _volumes[slot] = new(disk, slot);
+        {
+            if (machine.DiskAt(slot) is not { } disk) continue;
+            _volumes[slot] = new(disk, slot);
+            _disk.TrackDisk(slot, disk.SectorCount);
+        }
         machine.Ata.ObserveActivity(_disk);
         machine.SecondaryAta.ObserveActivity(_disk);
     }

@@ -19,6 +19,7 @@ internal sealed partial class ForensicsForm : Form
     private readonly DataGridView _processes = Grid("Program", "PSP / PDB", "Parent", "Threads", "Main block", "Handles");
     private readonly DataGridView _handles = Grid("Program", "Slot", "Type", "Name / SFN", "SFT / Object", "Access / flags");
     private readonly DataGridView _disk = Grid("Time", "IDE", "I/O", "Mode", "First LBA", "Sectors", "Bytes", "FAT path at first LBA");
+    private readonly DiskHeatPanel _diskHeat = new() { Dock = DockStyle.Fill };
     private ForensicSample? _sample;
     private readonly Font _heading = new("Segoe UI", 16, FontStyle.Bold);
     private readonly Font _body = new("Segoe UI", 10);
@@ -60,7 +61,20 @@ internal sealed partial class ForensicsForm : Form
         var filter = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 40, WrapContents = false };
         filter.Controls.AddRange([_search, _files]);
         objects.Controls.Add(filter);
-        AddTab("Disk activity", _disk);
+        var activity = AddTab("Disk activity", _disk);
+        activity.Controls.Add(new Label
+        {
+            Text = "Double-click a transfer to locate its first sector on the disk heatmap.",
+            Dock = DockStyle.Top, Height = 38, TextAlign = ContentAlignment.MiddleLeft
+        });
+        var heatmap = AddTab("Disk heatmap", _diskHeat);
+        _disk.CellDoubleClick += (_, e) =>
+        {
+            if (_sample is null || (uint)e.RowIndex >= _sample.Recent.Length) return;
+            var transfer = _sample.Recent[e.RowIndex].Transfer;
+            _tabs.SelectedTab = heatmap;
+            _diskHeat.Locate(transfer.Slot, transfer.Lba);
+        };
         _disk.Columns[1].FillWeight = 55;
         _disk.Columns[2].FillWeight = 65;
         _disk.Columns[3].FillWeight = 75;
@@ -127,6 +141,7 @@ internal sealed partial class ForensicsForm : Form
         var previous = _sample;
         _sample = sample;
         PresentAnalysis(sample, previous);
+        _diskHeat.Present(sample);
         var guest = sample.Guest;
         _system.Text = guest.System;
         _evidence.Text = guest.Evidence;

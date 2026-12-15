@@ -13,6 +13,16 @@ Monitoring defaults to off. Select the same menu entry or close the inspector to
 3. Use **FAT files** to search the current IDE directory index. Double-click a file to filter **Timeline** by path. In a path such as `P1:\WINDOWS\SYSTEM.INI`, P1 means the first primary partition on the indicated disk. Guest drive letters can differ. The first cluster and last-write timestamp are directory metadata.
 4. Open **RAM** and click a cell or enter a hexadecimal physical byte address and press **Enter**. Each cell represents 4 KiB. Orange marks a changed checksum, blue fades over subsequent scans and dark cells show no recent change. Gray excludes the video and ROM aperture. The selected page appears as hexadecimal and printable ASCII, with 16 bytes per row. **Page** moves by 4 KiB. Module base addresses are virtual and may refer to different physical pages.
 
+## Tracking disk activity
+
+Open **Disk heatmap** and choose an IDE hard disk. The first cell at the top left starts at logical sector (LBA) 0. Addresses increase from left to right, then continue on the next row. Each disk has up to 2,048 cells. The legend gives the sectors and bytes per cell. The last cell can be shorter.
+
+- Cyan marks reads, orange marks writes and purple marks regions with both. Dark cells have no activity matching the filters. Choose **Reads only** or **Writes only** to isolate one direction.
+- **Since monitoring** uses a logarithmic brightness scale based on the number of sectors transferred, including repeated accesses. **Last 10 s (guest)** shows only directions active in that interval. More recent activity is brighter. Pausing the guest stops the fade.
+- Hover over a cell to preview its exact LBA range, lifetime read and write counts and last guest timestamps. Click to pin it, then use the arrow keys to move. **Esc** or **Follow latest** resumes tracking the newest transfer on that drive. Double-click a row under **Disk activity** to pin its first sector.
+
+The map counts completed PIO and DMA sectors independently of the 128-entry transfer history, even across a timeline trace gap. It requires no additional disk reads. The colors describe access to the emulated IDE disk, including unpartitioned space. They do not indicate allocation or free space. Optical drives and floppies are excluded. Changing filters preserves all counts. A reset, a replacement PC or a new monitoring session starts a fresh map.
+
 ## What the timeline records
 
 | Source | Meaning |
